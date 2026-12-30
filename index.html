@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Colorblind camera test</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #fff; font: 17px/1.45 system-ui, sans-serif; }
+  /* The video stays in the page, below the canvas: Safari can stop a video that is not shown. */
+  video, canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  [hidden] { display: none !important; }
+  button { min-height: 52px; padding: 0 24px; border: 0; border-radius: 26px; background: #fff; color: #111; font: inherit; font-weight: 600; }
+  button:focus-visible { outline: 3px solid #6cb6ff; outline-offset: 3px; }
+  #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: #111; }
+  #intro h1 { margin: 0; font-size: 28px; line-height: 1.15; }
+  #intro p { margin: 0; max-width: 34ch; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
+  #info { padding: 6px 14px; border-radius: 16px; background: rgba(0, 0, 0, .7); font-size: 15px; font-variant-numeric: tabular-nums; text-align: center; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="canvas" hidden></canvas>
+
+<div id="bar" hidden>
+  <div id="info"><span id="mode"></span> · <span id="stats">…</span></div>
+  <button id="toggle"></button>
+</div>
+
+<main id="intro">
+  <h1>Colorblind camera test</h1>
+  <p id="message" role="status">See the world as a person with deuteranopia (red-green color blindness) sees it. The video stays on your phone.</p>
+  <button id="start">Start camera</button>
+</main>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const video = $('video'), canvas = $('canvas');
+
+  const VERTEX = `
+    attribute vec2 p;
+    varying vec2 uv;
+    void main() { uv = vec2(p.x + 1.0, 1.0 - p.y) / 2.0; gl_Position = vec4(p, 0.0, 1.0); }`;
+
+  // Brettel 1997, deuteranopia. The values are from libDaltonLens and are for linear RGB.
+  // They are written row by row, so the code multiplies as "rgb * matrix".
+  const FRAGMENT = `
+    precision highp float;
+    varying vec2 uv;
+    uniform sampler2D frame;
+    uniform bool simulate;
+    const mat3 PLANE_1 = mat3(0.36477, 0.86381, -0.22858,  0.26294, 0.64245, 0.09462,  -0.02006, 0.02728, 0.99278);
+    const mat3 PLANE_2 = mat3(0.37298, 0.88166, -0.25464,  0.25954, 0.63506, 0.10540,  -0.01980, 0.02784, 0.99196);
+    const vec3 NORMAL = vec3(-0.00281, -0.00611, 0.00892);
+    vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+    vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+    void main() {
+      vec3 c = texture2D(frame, uv).rgb;
+      if (simulate) {
+        vec3 rgb = toLinear(c);
+        rgb = dot(rgb, NORMAL) >= 0.0 ? rgb * PLANE_1 : rgb * PLANE_2;
+        c = toSrgb(clamp(rgb, 0.0, 1.0));
+      }
+      gl_FragColor = vec4(c, 1.0);
+    }`;
+
+  let gl, simulateUniform, stream;
+  let simulate = true, running = false, frames = 0, since = 0;
+
+  function setUpGraphics() {
+    gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
+    if (!gl) throw new Error('This browser cannot use the graphics chip (WebGL).');
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    // One triangle that is larger than the screen.
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const p = gl.getAttribLocation(program, 'p');
+    gl.enableVertexAttribArray(p);
+    gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, wrap, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    simulateUniform = gl.getUniformLocation(program, 'simulate');
+  }
+
+  function draw() {
+    if (!running) return;
+    if (video.readyState >= 2 && video.videoWidth) {
+      // The size changes when the user turns the phone.
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        gl.viewport(0, 0, canvas.width, canvas.height);
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      gl.uniform1i(simulateUniform, simulate);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      frames++;
+    }
+    const now = performance.now();
+    if (now - since >= 1000) {
+      $('stats').textContent = `${Math.round(frames * 1000 / (now - since))} frames/s · ${canvas.width}×${canvas.height}`;
+      frames = 0;
+      since = now;
+    }
+    nextFrame();
+  }
+
+  // Draw one time for each new camera frame, so the number is the real speed.
+  function nextFrame() {
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(draw);
+    else requestAnimationFrame(draw);
+  }
+
+  function showMode() {
+    $('mode').textContent = simulate ? 'Deuteranopia' : 'Normal colors';
+    $('toggle').textContent = simulate ? 'Show normal colors' : 'Show deuteranopia';
+  }
+
+  function stop(message) {
+    running = false;
+    if (stream) stream.getTracks().forEach(track => { track.onended = null; track.stop(); });
+    stream = null;
+    canvas.hidden = $('bar').hidden = true;
+    $('intro').hidden = false;
+    $('message').textContent = message;
+    $('start').disabled = false;
+  }
+
+  function explain(error) {
+    if (error.name === 'NotAllowedError') return 'The browser did not permit the camera. Permit the camera for this page in the browser settings. Then push the button again.';
+    if (error.name === 'NotFoundError') return 'The browser did not find a camera.';
+    if (error.name === 'NotReadableError') return 'A different app uses the camera. Close that app. Then push the button again.';
+    return `The camera did not start. ${error.message}`;
+  }
+
+  async function start() {
+    $('start').disabled = true;
+    try {
+      if (!navigator.mediaDevices) throw new Error('The page must have an HTTPS address.');
+      if (!gl) setUpGraphics();
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      });
+      stream.getVideoTracks()[0].onended = () => stop('The camera stopped. Push the button to start it again.');
+      video.srcObject = stream;
+      await video.play();
+      running = true;
+      frames = 0;
+      since = performance.now();
+      canvas.hidden = $('bar').hidden = false;
+      $('intro').hidden = true;
+      showMode();
+      nextFrame();
+    } catch (error) {
+      stop(explain(error));
+    }
+  }
+
+  $('start').onclick = start;
+  $('toggle').onclick = () => { simulate = !simulate; showMode(); };
+  // Safari can pause the video when the user opens a different app.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && running) video.play().catch(() => stop('The camera stopped. Push the button to start it again.'));
+  });
+  canvas.addEventListener('webglcontextlost', () => {
+    stop('The graphics chip stopped. Load the page again.');
+    $('start').onclick = () => location.reload();
+  });
+}
+</script>
+</body>
+</html>
