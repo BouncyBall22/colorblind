@@ -3,81 +3,194 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Colorblind camera test</title>
+<meta name="theme-color" content="#111111">
+<title>Colorblind camera</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #fff; font: 17px/1.45 system-ui, sans-serif; }
-  /* The video stays in the page, below the canvas: Safari can stop a video that is not shown. */
-  video, canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #fff; font: 17px/1.4 system-ui, sans-serif; }
   [hidden] { display: none !important; }
-  button { min-height: 52px; padding: 0 24px; border: 0; border-radius: 26px; background: #fff; color: #111; font: inherit; font-weight: 600; }
-  button:focus-visible { outline: 3px solid #6cb6ff; outline-offset: 3px; }
+  :focus-visible, input:focus-visible + span { outline: 3px solid #6cb6ff; outline-offset: 2px; }
+  button { min-height: 48px; padding: 0 20px; border: 0; border-radius: 24px; background: #333; color: #fff; font: inherit; font-weight: 600; touch-action: manipulation; }
+  button.main, button[aria-pressed=true] { background: #fff; color: #111; }
+
+  #app { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; }
+  #stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #000; }
+  /* The video stays in the page, below the canvas: Safari can stop a video that is not shown. */
+  video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+  #split { position: absolute; inset: 0; touch-action: none; cursor: ew-resize; -webkit-user-select: none; user-select: none; }
+  #split span { position: absolute; top: calc(12px + env(safe-area-inset-top)); padding: 4px 12px; border-radius: 14px; background: rgba(0, 0, 0, .7); font-size: 15px; }
+  #split span:first-child { left: calc(12px + env(safe-area-inset-left)); }
+  #split span:nth-child(2) { right: 12px; }
+  #handle { position: absolute; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; background: #fff; color: #111; display: grid; place-items: center; font-size: 22px; }
+
+  #panel { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  #panel > * { width: 100%; max-width: 480px; margin: 0 auto; }
+  #about { font-size: 15px; text-align: center; }
+  fieldset { display: flex; padding: 0; border: 0; border-radius: 24px; background: #333; }
+  fieldset label { flex: 1; position: relative; }
+  fieldset input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+  fieldset span { display: grid; place-items: center; min-height: 48px; border-radius: 24px; font-weight: 600; }
+  fieldset input:checked + span { background: #fff; color: #111; }
+  #strength-row { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; }
+  #strength-row input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: #fff; }
+  #strength-row output { min-width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }
+  #actions { display: grid; grid-template-columns: 1fr 68px 1fr; align-items: center; gap: 16px; }
+  #shutter { width: 68px; height: 68px; padding: 0; border: 4px solid #111; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px #fff; }
+  #shutter:active { background: #bbb; }
+  @media (orientation: landscape) and (max-height: 560px) {
+    #app { flex-direction: row; }
+    #panel { width: 340px; justify-content: safe center; overflow-y: auto; padding-right: calc(16px + env(safe-area-inset-right)); }
+  }
+
   #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: #111; }
   #intro h1 { margin: 0; font-size: 28px; line-height: 1.15; }
-  #intro p { margin: 0; max-width: 34ch; }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
-  #info { padding: 6px 14px; border-radius: 16px; background: rgba(0, 0, 0, .7); font-size: 15px; font-variant-numeric: tabular-nums; text-align: center; }
+  #intro p { margin: 0; max-width: 36ch; }
+  #intro small { max-width: 40ch; font-size: 14px; color: #bbb; }
+
+  dialog { max-width: none; max-height: none; width: 100%; height: 100dvh; margin: 0; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); border: 0; background: #111; color: #fff; }
+  dialog[open] { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  dialog img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; }
+  dialog p { margin: 0; font-size: 15px; }
+  dialog div { display: flex; gap: 12px; }
 </style>
 </head>
 <body>
-<video id="video" playsinline muted></video>
-<canvas id="canvas" hidden></canvas>
-
-<div id="bar" hidden>
-  <div id="info"><span id="mode"></span> · <span id="stats">…</span></div>
-  <button id="toggle"></button>
+<div id="app" inert>
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    <div id="split" hidden>
+      <span>Normal</span><span id="right-label"></span>
+      <div id="handle" role="slider" tabindex="0" aria-label="Position of the split" aria-valuemin="0" aria-valuemax="100">↔</div>
+    </div>
+  </div>
+  <div id="panel">
+    <fieldset id="modes" aria-label="Mode">
+      <label><input type="radio" name="mode" value="simulate" checked><span>Simulate</span></label>
+      <label><input type="radio" name="mode" value="help"><span>Help me see</span></label>
+    </fieldset>
+    <div id="about"></div>
+    <fieldset id="types" aria-label="Type of color blindness">
+      <label><input type="radio" name="type" value="red"><span>Red</span></label>
+      <label><input type="radio" name="type" value="green" checked><span>Green</span></label>
+      <label><input type="radio" name="type" value="blue"><span>Blue</span></label>
+      <label><input type="radio" name="type" value="total"><span>Total</span></label>
+    </fieldset>
+    <label id="strength-row">Strength <input id="strength" type="range" min="10" max="100" step="5" value="100"><output id="strength-value"></output></label>
+    <div id="actions">
+      <button id="split-button" aria-pressed="false">Split</button>
+      <button id="shutter" aria-label="Take a photo"></button>
+      <button id="normal-button" aria-pressed="false">Normal</button>
+    </div>
+  </div>
 </div>
 
 <main id="intro">
-  <h1>Colorblind camera test</h1>
-  <p id="message" role="status">See the world as a person with deuteranopia (red-green color blindness) sees it. The video stays on your phone.</p>
-  <button id="start">Start camera</button>
+  <h1>Colorblind camera</h1>
+  <p id="message" role="status">See the world as a colorblind person sees it. Or, if you are colorblind, make mixed-up colors look different.</p>
+  <button id="start" class="main">Start camera</button>
+  <small>The video stays on your device. The colors are an approximation, and this is not a medical test.</small>
 </main>
+
+<dialog id="photo" aria-label="Your photo">
+  <img id="photo-image" alt="The photo that you took">
+  <p id="photo-message" role="status" hidden></p>
+  <div><button id="photo-close">Close</button><button id="photo-save" class="main">Save photo</button></div>
+</dialog>
 
 <script>
 {
   const $ = id => document.getElementById(id);
-  const video = $('video'), canvas = $('canvas');
+  const video = $('video'), canvas = $('canvas'), stage = $('stage');
+
+  // Brettel 1997. The values are from libDaltonLens and are for linear RGB.
+  // Each type has two color planes, and the normal selects the plane for each pixel.
+  // The matrices are row by row, so the shader multiplies as "rgb * matrix".
+  // "shift" is for the help mode. It moves the part of the color that the person does not see
+  // into a part that the person sees. Gray has no such part, so gray does not change.
+  const GRAY = [0.2126, 0.7152, 0.0722, 0.2126, 0.7152, 0.0722, 0.2126, 0.7152, 0.0722];
+  const TYPES = {
+    red: {
+      full: 'Protanopia: the red cones do not work.', part: 'Protanomaly: the red cones are weak.',
+      help: 'Red turns more yellow. Green turns more blue.',
+      shift: [0, 0, 0, 0.7, 0, 0, -0.7, 0, 0],
+      plane1: [0.14980, 1.19548, -0.34528, 0.10764, 0.84864, 0.04372, 0.00384, -0.00540, 1.00156],
+      plane2: [0.14570, 1.16172, -0.30742, 0.10816, 0.85291, 0.03892, 0.00386, -0.00524, 1.00139],
+      normal: [0.00048, 0.00393, -0.00441],
+    },
+    green: {
+      full: 'Deuteranopia: the green cones do not work.', part: 'Deuteranomaly: the green cones are weak.',
+      help: 'Red turns more yellow. Green turns more blue.',
+      shift: [0, 0, 0, 0.7, 0, 0, -0.7, 0, 0],
+      plane1: [0.36477, 0.86381, -0.22858, 0.26294, 0.64245, 0.09462, -0.02006, 0.02728, 0.99278],
+      plane2: [0.37298, 0.88166, -0.25464, 0.25954, 0.63506, 0.10540, -0.01980, 0.02784, 0.99196],
+      normal: [-0.00281, -0.00611, 0.00892],
+    },
+    blue: {
+      full: 'Tritanopia: the blue cones do not work.', part: 'Tritanomaly: the blue cones are weak.',
+      help: 'Blue turns more green. Yellow turns more red.',
+      shift: [0, 0, -0.7, 0, 0, 0.7, 0, 0, 0],
+      plane1: [1.01277, 0.13548, -0.14826, -0.01243, 0.86812, 0.14431, 0.07589, 0.80500, 0.11911],
+      plane2: [0.93678, 0.18979, -0.12657, 0.06154, 0.81526, 0.12320, -0.37562, 1.12767, 0.24796],
+      normal: [0.03901, -0.02788, -0.01113],
+    },
+    total: {
+      full: 'Achromatopsia: no color vision.', part: 'Partial achromatopsia: weak color vision.',
+      help: 'Red turns brighter. Blue turns darker.',
+      shift: [0.7, 0, -0.7, 0.7, 0, -0.7, 0.7, 0, -0.7],
+      plane1: GRAY, plane2: GRAY, normal: [0, 0, 0],
+    },
+  };
 
   const VERTEX = `
     attribute vec2 p;
+    uniform vec2 crop;
     varying vec2 uv;
-    void main() { uv = vec2(p.x + 1.0, 1.0 - p.y) / 2.0; gl_Position = vec4(p, 0.0, 1.0); }`;
+    varying float x;
+    void main() {
+      x = (p.x + 1.0) / 2.0;
+      uv = 0.5 + vec2(p.x, -p.y) * crop / 2.0;
+      gl_Position = vec4(p, 0.0, 1.0);
+    }`;
 
-  // Brettel 1997, deuteranopia. The values are from libDaltonLens and are for linear RGB.
-  // They are written row by row, so the code multiplies as "rgb * matrix".
+  // Pixels to the left of "split" keep their normal color. "line" is half the width of the split line.
   const FRAGMENT = `
     precision highp float;
     varying vec2 uv;
+    varying float x;
     uniform sampler2D frame;
-    uniform bool simulate;
-    const mat3 PLANE_1 = mat3(0.36477, 0.86381, -0.22858,  0.26294, 0.64245, 0.09462,  -0.02006, 0.02728, 0.99278);
-    const mat3 PLANE_2 = mat3(0.37298, 0.88166, -0.25464,  0.25954, 0.63506, 0.10540,  -0.01980, 0.02784, 0.99196);
-    const vec3 NORMAL = vec3(-0.00281, -0.00611, 0.00892);
+    uniform mat3 plane1, plane2, shift;
+    uniform bool help;
+    uniform vec3 normal;
+    uniform float strength, split, line;
     vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
     vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
     void main() {
       vec3 c = texture2D(frame, uv).rgb;
-      if (simulate) {
+      if (x >= split) {
         vec3 rgb = toLinear(c);
-        rgb = dot(rgb, NORMAL) >= 0.0 ? rgb * PLANE_1 : rgb * PLANE_2;
-        c = toSrgb(clamp(rgb, 0.0, 1.0));
+        vec3 seen = dot(rgb, normal) >= 0.0 ? rgb * plane1 : rgb * plane2;
+        if (help) c = clamp(c + strength * (c - toSrgb(clamp(seen, 0.0, 1.0))) * shift, 0.0, 1.0);
+        else c = toSrgb(clamp(mix(rgb, seen, strength), 0.0, 1.0));
       }
+      if (abs(x - split) < line) c = vec3(1.0);
       gl_FragColor = vec4(c, 1.0);
     }`;
 
-  let gl, simulateUniform, stream;
-  let simulate = true, running = false, frames = 0, since = 0;
+  let gl, stream, uniforms;
+  let mode = 'simulate', type = 'green', strength = 1, split = 0.5, splitOn = false, normalOn = false;
+  let running = false, photoWanted = false, photoFile, photoUrl;
 
   function setUpGraphics() {
-    gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
-    if (!gl) throw new Error('This browser cannot use the graphics chip (WebGL).');
+    const context = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
+    if (!context) throw new Error('This browser cannot use the graphics chip (WebGL).');
+    gl = context;
     const program = gl.createProgram();
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
-      const shader = gl.createShader(type);
+    for (const [kind, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+      const shader = gl.createShader(kind);
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
       gl.attachShader(program, shader);
     }
     gl.linkProgram(program);
@@ -92,48 +205,99 @@
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, wrap, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    simulateUniform = gl.getUniformLocation(program, 'simulate');
+    uniforms = {};
+    for (const name of ['crop', 'plane1', 'plane2', 'shift', 'help', 'normal', 'strength', 'split', 'line']) uniforms[name] = gl.getUniformLocation(program, name);
   }
 
   function draw() {
     if (!running) return;
-    if (video.readyState >= 2 && video.videoWidth) {
-      // The size changes when the user turns the phone.
-      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        gl.viewport(0, 0, canvas.width, canvas.height);
+    const { videoWidth, videoHeight } = video;
+    const { clientWidth, clientHeight } = stage;
+    if (video.readyState >= 2 && videoWidth && clientWidth && clientHeight) {
+      // The canvas holds only the part of the video that is visible, so a photo is the same as the screen.
+      const scale = Math.max(clientWidth / videoWidth, clientHeight / videoHeight);
+      const width = Math.round(clientWidth / scale), height = Math.round(clientHeight / scale);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        gl.viewport(0, 0, width, height);
       }
+      const { plane1, plane2, shift, normal } = TYPES[type];
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-      gl.uniform1i(simulateUniform, simulate);
+      gl.uniform2f(uniforms.crop, width / videoWidth, height / videoHeight);
+      gl.uniformMatrix3fv(uniforms.plane1, false, plane1);
+      gl.uniformMatrix3fv(uniforms.plane2, false, plane2);
+      gl.uniformMatrix3fv(uniforms.shift, false, shift);
+      gl.uniform1i(uniforms.help, mode === 'help');
+      gl.uniform3fv(uniforms.normal, normal);
+      gl.uniform1f(uniforms.strength, strength);
+      gl.uniform1f(uniforms.split, normalOn ? 2 : splitOn ? split : -1);
+      gl.uniform1f(uniforms.line, 1.5 / clientWidth);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      frames++;
-    }
-    const now = performance.now();
-    if (now - since >= 1000) {
-      $('stats').textContent = `${Math.round(frames * 1000 / (now - since))} frames/s · ${canvas.width}×${canvas.height}`;
-      frames = 0;
-      since = now;
+      // The browser clears the canvas after this task, so the photo must be read now.
+      if (photoWanted) {
+        photoWanted = false;
+        canvas.toBlob(showPhoto, 'image/jpeg', 0.92);
+      }
     }
     nextFrame();
   }
 
-  // Draw one time for each new camera frame, so the number is the real speed.
   function nextFrame() {
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(draw);
     else requestAnimationFrame(draw);
   }
 
-  function showMode() {
-    $('mode').textContent = simulate ? 'Deuteranopia' : 'Normal colors';
-    $('toggle').textContent = simulate ? 'Show normal colors' : 'Show deuteranopia';
+  function showControls() {
+    const percent = Math.round(strength * 100);
+    $('about').textContent = normalOn ? 'Normal colors.' : TYPES[type][mode === 'help' ? 'help' : percent === 100 ? 'full' : 'part'];
+    $('right-label').textContent = mode === 'help' ? 'Help' : 'Simulated';
+    $('strength-value').textContent = `${percent} %`;
+    $('split-button').setAttribute('aria-pressed', splitOn && !normalOn);
+    $('normal-button').setAttribute('aria-pressed', normalOn);
+    $('split').hidden = !splitOn || normalOn;
+    $('handle').style.left = `${split * 100}%`;
+    $('handle').setAttribute('aria-valuenow', Math.round(split * 100));
+  }
+
+  function moveSplit(value) {
+    split = Math.min(1, Math.max(0, value));
+    showControls();
+  }
+
+  function showPhoto(blob) {
+    if (!blob || !running) return;
+    const name = normalOn ? 'normal' : `${mode}-${type}-${Math.round(strength * 100)}${splitOn ? '-split' : ''}`;
+    photoFile = new File([blob], `colorblind-${name}-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    photoUrl = URL.createObjectURL(blob);
+    $('photo-image').src = photoUrl;
+    $('photo-message').hidden = true;
+    $('photo').showModal();
+  }
+
+  async function savePhoto() {
+    // On a phone, the share menu has "Save Image". Other browsers download the file.
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [photoFile] })) {
+      try {
+        await navigator.share({ files: [photoFile] });
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+    const link = document.createElement('a');
+    link.href = photoUrl;
+    link.download = photoFile.name;
+    link.click();
+    $('photo-message').textContent = 'The browser downloads the photo.';
+    $('photo-message').hidden = false;
   }
 
   function stop(message) {
-    running = false;
+    running = photoWanted = false;
     if (stream) stream.getTracks().forEach(track => { track.onended = null; track.stop(); });
     stream = null;
-    canvas.hidden = $('bar').hidden = true;
+    $('app').inert = true;
     $('intro').hidden = false;
     $('message').textContent = message;
     $('start').disabled = false;
@@ -150,7 +314,7 @@
     $('start').disabled = true;
     try {
       if (!navigator.mediaDevices) throw new Error('The page must have an HTTPS address.');
-      if (!gl) setUpGraphics();
+      if (!uniforms) setUpGraphics();
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
@@ -159,11 +323,8 @@
       video.srcObject = stream;
       await video.play();
       running = true;
-      frames = 0;
-      since = performance.now();
-      canvas.hidden = $('bar').hidden = false;
+      $('app').inert = false;
       $('intro').hidden = true;
-      showMode();
       nextFrame();
     } catch (error) {
       stop(explain(error));
@@ -171,7 +332,28 @@
   }
 
   $('start').onclick = start;
-  $('toggle').onclick = () => { simulate = !simulate; showMode(); };
+  $('modes').onchange = event => { mode = event.target.value; normalOn = false; showControls(); };
+  $('types').onchange = event => { type = event.target.value; normalOn = false; showControls(); };
+  $('strength').oninput = event => { strength = event.target.value / 100; normalOn = false; showControls(); };
+  $('split-button').onclick = () => { splitOn = normalOn || !splitOn; normalOn = false; showControls(); };
+  $('normal-button').onclick = () => { normalOn = !normalOn; showControls(); };
+  $('shutter').onclick = () => { photoWanted = true; };
+
+  const drag = event => {
+    const box = stage.getBoundingClientRect();
+    moveSplit((event.clientX - box.left) / box.width);
+  };
+  $('split').onpointerdown = event => { $('split').setPointerCapture(event.pointerId); drag(event); };
+  $('split').onpointermove = event => { if ($('split').hasPointerCapture(event.pointerId)) drag(event); };
+  $('handle').onkeydown = event => {
+    const step = { ArrowLeft: -0.05, ArrowDown: -0.05, ArrowRight: 0.05, ArrowUp: 0.05 }[event.key];
+    if (step) { event.preventDefault(); moveSplit(split + step); }
+  };
+
+  $('photo-save').onclick = savePhoto;
+  $('photo-close').onclick = () => $('photo').close();
+  $('photo').onclose = () => URL.revokeObjectURL(photoUrl);
+
   // Safari can pause the video when the user opens a different app.
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && running) video.play().catch(() => stop('The camera stopped. Push the button to start it again.'));
@@ -180,6 +362,7 @@
     stop('The graphics chip stopped. Load the page again.');
     $('start').onclick = () => location.reload();
   });
+  showControls();
 }
 </script>
 </body>
